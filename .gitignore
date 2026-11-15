@@ -1,0 +1,5 @@
+# Local credentials
+**/secrets.h
+
+# PlatformIO build files
+.pio/
