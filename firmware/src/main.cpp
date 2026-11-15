@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "motor_controller.h"
+#include "mqtt_manager.h"
 #include "secrets.h"
 #include "wifi_manager.h"
 
@@ -9,13 +10,13 @@ namespace {
 
 MotorController gMotorController(swc::kMotorOutputPin, swc::kStatusLedPin);
 WiFiManager gWiFiManager(WIFI_SSID, WIFI_PASSWORD);
-unsigned long gLastStatusMs = 0;
+MqttManager gMqttManager(MQTT_BROKER, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD,
+                         MQTT_DEVICE_ID, MQTT_ROOT_CA_CERT);
+unsigned long gLastStatusPublishMs = 0;
+bool gWasMqttConnected = false;
 
 void publishStatus() {
-  Serial.print("Motor state: ");
-  Serial.println(gMotorController.isEnabled() ? "ON" : "OFF");
-  Serial.print("Free heap: ");
-  Serial.println(ESP.getFreeHeap());
+  gMqttManager.publishStatus(gMotorController.isEnabled(), ESP.getFreeHeap());
 }
 
 }  // namespace
@@ -26,12 +27,13 @@ void setup() {
 
   gMotorController.begin();
   gWiFiManager.begin();
+  gMqttManager.begin();
 
   Serial.println("Smart Water Controller booting...");
   Serial.println("Motor output is forced OFF until a valid command is received.");
 
   gWiFiManager.connect();
-  gLastStatusMs = millis();
+  gLastStatusPublishMs = millis();
 }
 
 void loop() {
@@ -39,10 +41,16 @@ void loop() {
     gWiFiManager.connect();
   }
 
-  if (millis() - gLastStatusMs >= swc::kStatusPublishIntervalMs) {
+  gMqttManager.loop(gWiFiManager.isConnected());
+
+  const bool mqttConnected = gMqttManager.isConnected();
+  const bool statusIntervalElapsed =
+      millis() - gLastStatusPublishMs >= swc::kStatusPublishIntervalMs;
+  if (mqttConnected && (!gWasMqttConnected || statusIntervalElapsed)) {
     publishStatus();
-    gLastStatusMs = millis();
+    gLastStatusPublishMs = millis();
   }
+  gWasMqttConnected = mqttConnected;
 
   delay(100);
 }
