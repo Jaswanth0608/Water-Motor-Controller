@@ -1,10 +1,13 @@
 #pragma once
 
+// WiFi credentials
 #define WIFI_SSID "YOUR_WIFI_NAME"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
-#define MQTT_BROKER "YOUR_MQTT_BROKER"
-#define MQTT_PORT 8883
-#define MQTT_USERNAME "YOUR_MQTT_USERNAME"
-#define MQTT_PASSWORD "YOUR_MQTT_PASSWORD"
-#define MQTT_DEVICE_ID "controller-001"
-#define MQTT_ROOT_CA_CERT ""
+
+// MQTT broker settings
+#define MQTT_HOST "YOUR_MQTT_BROKER"
+#define MQTT_PORT 1883
+
+#define MQTT_USERNAME "YOUR_USERNAME"
+#define MQTT_PASSWORD "YOUR_PASSWORD"
+

@@ -1,56 +1,35 @@
 #include <Arduino.h>
 
 #include "config.h"
-#include "motor_controller.h"
-#include "mqtt_manager.h"
-#include "secrets.h"
-#include "wifi_manager.h"
+#include "utils/Logger.h"
+#include "wifi/WiFiManager.h"
 
-namespace {
+WiFiManager wifiManager;
 
-MotorController gMotorController(swc::kMotorOutputPin, swc::kStatusLedPin);
-WiFiManager gWiFiManager(WIFI_SSID, WIFI_PASSWORD);
-MqttManager gMqttManager(MQTT_BROKER, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD,
-                         MQTT_DEVICE_ID, MQTT_ROOT_CA_CERT);
-unsigned long gLastStatusPublishMs = 0;
-bool gWasMqttConnected = false;
-
-void publishStatus() {
-  gMqttManager.publishStatus(gMotorController.isEnabled(), ESP.getFreeHeap());
-}
-
-}  // namespace
 
 void setup() {
-  Serial.begin(115200);
-  delay(100);
 
-  gMotorController.begin();
-  gWiFiManager.begin();
-  gMqttManager.begin();
+    // Initialize serial logging
+    Logger::begin(AppConfig::SERIAL_BAUD_RATE);
 
-  Serial.println("Smart Water Controller booting...");
-  Serial.println("Motor output is forced OFF until a valid command is received.");
+    Logger::info("Starting Water Motor Controller");
 
-  gWiFiManager.connect();
-  gLastStatusPublishMs = millis();
+    Serial.print("[INFO] Firmware Version: ");
+    Serial.println(FIRMWARE_VERSION);
+
+    Serial.print("[INFO] Device ID: ");
+    Serial.println(DEVICE_ID);
+
+    // Initialize WiFi
+    wifiManager.begin();
 }
 
+
 void loop() {
-  if (!gWiFiManager.isConnected()) {
-    gWiFiManager.connect();
-  }
 
-  gMqttManager.loop(gWiFiManager.isConnected());
+    // Maintain WiFi connection
+    wifiManager.update();
 
-  const bool mqttConnected = gMqttManager.isConnected();
-  const bool statusIntervalElapsed =
-      millis() - gLastStatusPublishMs >= swc::kStatusPublishIntervalMs;
-  if (mqttConnected && (!gWasMqttConnected || statusIntervalElapsed)) {
-    publishStatus();
-    gLastStatusPublishMs = millis();
-  }
-  gWasMqttConnected = mqttConnected;
-
-  delay(100);
+    // Allow ESP8266 background tasks to execute
+    yield();
 }

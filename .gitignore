@@ -2,4 +2,10 @@
 **/secrets.h
 
 # PlatformIO build files
-.pio/
+**/.pio/
+
+# VSCode settings
+**/.vscode/
+
+# PlatformIO IDE settings
+**/.DS_Store

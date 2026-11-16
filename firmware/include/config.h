@@ -1,16 +1,21 @@
 #pragma once
 
-#include <Arduino.h>
+#include "version.h"
 
-namespace swc {
+// Application configuration
+namespace AppConfig {
 
-constexpr uint8_t kMotorOutputPin = LED_BUILTIN;
-constexpr uint8_t kStatusLedPin = LED_BUILTIN;
-constexpr unsigned long kWifiConnectTimeoutMs = 20000UL;
-constexpr unsigned long kStatusPublishIntervalMs = 30000UL;
-constexpr unsigned long kMqttReconnectIntervalMs = 5000UL;
-constexpr unsigned long kMaxRuntimeMs = 30UL * 60UL * 1000UL;
-constexpr time_t kValidTimeEpochSeconds = 1700000000;
-constexpr bool kMotorDefaultOffAtBoot = true;
+    // Serial configuration
+    constexpr unsigned long SERIAL_BAUD_RATE = 115200;
 
-}  // namespace swc
+    // WiFi configuration
+    constexpr unsigned long WIFI_RECONNECT_INTERVAL = 10000;
+    constexpr unsigned long WIFI_CONNECT_TIMEOUT = 20000;
+
+    // MQTT configuration
+    constexpr unsigned long MQTT_RECONNECT_INTERVAL = 5000;
+
+    // Hardware configuration
+    constexpr uint8_t MOTOR_RELAY_PIN = LED_BUILTIN; // Pin for controlling the water motor relay. Actual pin D1.
+
+}
