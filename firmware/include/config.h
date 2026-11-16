@@ -18,4 +18,11 @@ namespace AppConfig {
     // Hardware configuration
     constexpr uint8_t MOTOR_RELAY_PIN = LED_BUILTIN; // Pin for controlling the water motor relay. Actual pin D1.
 
+    // Relay configuration
+    constexpr bool RELAY_ACTIVE_LOW = true;
+
+    // Motor protection
+    constexpr unsigned long MOTOR_MAX_RUNTIME_MS =
+        45UL * 60UL * 1000UL;
+
 }
