@@ -1,5 +1,5 @@
 
-name: ESP8266 Firmware Build
+name: ESP8266 Firmware Build and Release
 
 on:
   push:
@@ -8,6 +8,8 @@ on:
     paths:
       - "firmware/**"
       - ".github/workflows/ota_firmware_release.yml"
+    tags:
+      - "v*"
 
   pull_request:
     branches:
@@ -50,10 +52,49 @@ jobs:
         run: |
           pio run
 
+      - name: Prepare release files
+        run: |
+          mkdir -p release-assets
+
+          cp .pio/build/nodemcuv2/firmware.bin release-assets/firmware.bin
+
+          cd release-assets
+          sha256sum firmware.bin > firmware.bin.sha256
+
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
           name: esp8266-firmware
-          path: firmware/.pio/build/nodemcuv2/firmware.bin
+          path: firmware/release-assets/*
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+
+    needs: build
+
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: esp8266-firmware
+          path: release-assets
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            release-assets/firmware.bin \
+            release-assets/firmware.bin.sha256 \
+            --title "Water Controller $RELEASE_TAG" \
+            --generate-notes
