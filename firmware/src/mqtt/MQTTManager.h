@@ -32,6 +32,12 @@ public:
         bool motorRunning
     );
 
+    bool publishFirmwareStatus(
+        const char* status,
+        const char* targetVersion,
+        const char* message
+    );
+
 private:
     BearSSL::WiFiClientSecure secureClient;
     PubSubClient mqttClient;

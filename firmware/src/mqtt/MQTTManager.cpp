@@ -24,6 +24,7 @@ namespace {
 
 }
 
+
 void MQTTManager::begin() {
 
     mqttInstance = this;
@@ -182,12 +183,18 @@ bool MQTTManager::connect() {
     );
 
     // Subscribe to motor commands.
-    const bool subscribed = mqttClient.subscribe(
+    const bool motorSubscribed = mqttClient.subscribe(
         AppConfig::MQTT_TOPIC_MOTOR_COMMAND,
         1
     );
 
-    if (subscribed) {
+    // Subscribe to OTA commands.
+    const bool otaSubscribed = mqttClient.subscribe(
+        AppConfig::MQTT_TOPIC_OTA_COMMAND,
+        1
+    );
+
+    if (motorSubscribed) {
 
         Logger::info("Subscribed to motor command topic");
 
@@ -196,7 +203,16 @@ bool MQTTManager::connect() {
         Logger::error("Motor command subscription failed");
     }
 
-    return subscribed;
+    if (otaSubscribed) {
+
+        Logger::info("Subscribed to OTA command topic");
+
+    } else {
+
+        Logger::error("OTA command subscription failed");
+    }
+
+    return motorSubscribed && otaSubscribed;
 }
 
 
@@ -267,7 +283,10 @@ bool MQTTManager::publishMotorState(
         sizeof(payload)
     );
 
-    if (payloadLength == 0 || payloadLength >= sizeof(payload)) {
+    if (
+        payloadLength == 0 ||
+        payloadLength >= sizeof(payload)
+    ) {
 
         Logger::error("Failed to serialize motor state");
 
@@ -353,6 +372,73 @@ bool MQTTManager::publishDeviceState(
 
     return published;
 }
+
+
+bool MQTTManager::publishFirmwareStatus(
+    const char* status,
+    const char* targetVersion,
+    const char* message
+) {
+
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    JsonDocument document;
+
+    document["status"] = status;
+    document["current_version"] = FIRMWARE_VERSION;
+
+    if (
+        targetVersion != nullptr &&
+        targetVersion[0] != '\0'
+    ) {
+        document["target_version"] = targetVersion;
+    }
+
+    if (
+        message != nullptr &&
+        message[0] != '\0'
+    ) {
+        document["message"] = message;
+    }
+
+    char payload[256];
+
+    const size_t payloadLength = serializeJson(
+        document,
+        payload,
+        sizeof(payload)
+    );
+
+    if (
+        payloadLength == 0 ||
+        payloadLength >= sizeof(payload)
+    ) {
+
+        Logger::error("Failed to serialize firmware status");
+
+        return false;
+    }
+
+    const bool published = mqttClient.publish(
+        AppConfig::MQTT_TOPIC_FIRMWARE_STATE,
+        payload,
+        true
+    );
+
+    if (published) {
+
+        Logger::info("Firmware status published");
+
+    } else {
+
+        Logger::warning("Firmware status publishing failed");
+    }
+
+    return published;
+}
+
 
 bool MQTTManager::isConnected() {
 

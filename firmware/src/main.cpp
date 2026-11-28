@@ -9,12 +9,14 @@
 #include "wifi/WiFiManager.h"
 #include "motor/MotorController.h"
 #include "mqtt/MQTTManager.h"
+#include "ota/OTAUpdater.h"
 
 
 // Application components.
 WiFiManager wifiManager;
 MotorController motorController;
 MQTTManager mqttManager;
+OTAUpdater otaUpdater;
 
 
 // Track the last reported motor state.
@@ -48,25 +50,11 @@ void publishCurrentDeviceState() {
 }
 
 
-// Handle incoming MQTT messages.
-void onMqttMessage(
-    char* topic,
+// Handle incoming motor commands.
+void handleMotorCommand(
     byte* payload,
     unsigned int length
 ) {
-
-    // Accept only the motor command topic.
-    if (
-        strcmp(
-            topic,
-            AppConfig::MQTT_TOPIC_MOTOR_COMMAND
-        ) != 0
-    ) {
-
-        Logger::warning("Unknown MQTT topic");
-
-        return;
-    }
 
     // Protect against oversized messages.
     if (length == 0 || length > 512) {
@@ -200,9 +188,87 @@ void onMqttMessage(
 }
 
 
+// Handle incoming OTA commands.
+void handleOTACommand(
+    byte* payload,
+    unsigned int length
+) {
+
+    Logger::info("Received OTA command");
+
+    const OTAUpdater::CommandResult result =
+        otaUpdater.validateCommand(payload, length);
+
+    Logger::info(result.message);
+
+    // Publish validation result.
+    mqttManager.publishFirmwareStatus(
+        result.status,
+        result.targetVersion,
+        result.message
+    );
+
+    if (result.accepted) {
+
+        Logger::info(
+            "OTA command validated; installation is not implemented yet"
+        );
+
+    } else {
+
+        Logger::warning("OTA command rejected");
+    }
+}
+
+
+// Route incoming MQTT messages by topic.
+void onMqttMessage(
+    char* topic,
+    byte* payload,
+    unsigned int length
+) {
+
+    if (
+        strcmp(
+            topic,
+            AppConfig::MQTT_TOPIC_MOTOR_COMMAND
+        ) == 0
+    ) {
+
+        handleMotorCommand(payload, length);
+
+        return;
+    }
+
+    if (
+        strcmp(
+            topic,
+            AppConfig::MQTT_TOPIC_OTA_COMMAND
+        ) == 0
+    ) {
+
+        handleOTACommand(payload, length);
+
+        return;
+    }
+
+    Logger::warning("Unknown MQTT topic");
+}
+
+
 void setup() {
 
     Logger::begin(AppConfig::SERIAL_BAUD_RATE);
+
+    Serial.printf(
+        "[INFO] Flash chip size: %u bytes\n",
+        ESP.getFlashChipRealSize()
+    );
+
+    Serial.printf(
+        "[INFO] OTA free sketch space: %u bytes\n",
+        ESP.getFreeSketchSpace()
+    );
 
     Logger::info("Starting Water Motor Controller");
 
