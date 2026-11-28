@@ -1,4 +1,3 @@
-```yaml
 name: ESP8266 Firmware Build and Release
 
 on:
@@ -149,4 +148,3 @@ jobs:
             release-assets/firmware.bin.sha256 \
             --title "Water Controller $RELEASE_TAG" \
             --generate-notes
-```
