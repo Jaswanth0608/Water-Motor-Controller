@@ -9,3 +9,9 @@
 
 # PlatformIO IDE settings
 **/.DS_Store
+
+# OTA signing keys
+**/security/ota_private.pem
+
+# Generated firmware release artifacts
+firmware/release-assets/

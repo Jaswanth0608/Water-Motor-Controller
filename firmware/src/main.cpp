@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <string.h>
+#include <Updater.h>
 
 #include "config.h"
 
@@ -13,6 +14,10 @@
 #include "config/DeviceConfig.h"
 #include "../include/secrets.h"
 
+#include <WiFiClientSecureBearSSL.h>
+
+#include "certs/ota_signing_key.h"
+
 
 // Application components.
 WiFiManager wifiManager;
@@ -20,6 +25,17 @@ MotorController motorController;
 MQTTManager mqttManager;
 OTAUpdater otaUpdater;
 DeviceConfig deviceConfig;
+
+// OTA firmware signature verification.
+BearSSL::PublicKey otaSigningPublicKey(
+    OTA_SIGNING_PUBLIC_KEY
+);
+
+BearSSL::HashSHA256 otaFirmwareHash;
+
+BearSSL::SigningVerifier otaSignatureVerifier(
+    &otaSigningPublicKey
+);
 
 
 // Track the last reported motor state.
@@ -327,6 +343,14 @@ bool initializeDeviceConfiguration() {
 void setup() {
 
     Logger::begin(AppConfig::SERIAL_BAUD_RATE);
+
+    // Require valid cryptographic signatures for firmware updates.
+    Update.installSignature(
+        &otaFirmwareHash,
+        &otaSignatureVerifier
+    );
+
+    Logger::info("OTA signature verification initialized");
 
     Serial.printf(
         "[INFO] Flash chip size: %u bytes\n",

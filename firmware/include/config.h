@@ -1,6 +1,6 @@
-
 #pragma once
 
+#include <Arduino.h>
 #include "version.h"
 
 // Public OTA release configuration
