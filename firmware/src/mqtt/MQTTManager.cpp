@@ -2,6 +2,7 @@
 #include "MQTTManager.h"
 
 #include <ESP8266WiFi.h>
+#include <ArduinoJson.h>
 #include <time.h>
 
 #include "../../include/config.h"
@@ -14,12 +15,11 @@ namespace {
 
     MQTTManager* mqttInstance = nullptr;
 
-    // EMQX CA certificate used for TLS server verification.
+    // EMQX CA certificate used for TLS verification.
     BearSSL::X509List emqxTrustAnchor(EMQX_CA_CERT);
 
     constexpr unsigned long NTP_SYNC_TIMEOUT_MS = 20000;
 
-    // Reject obviously invalid system time.
     constexpr time_t MIN_VALID_TIME = 1700000000;
 
 }
@@ -43,7 +43,7 @@ void MQTTManager::begin() {
 
     mqttClient.setSocketTimeout(10);
 
-    // Start asynchronous NTP time synchronization.
+    // Start NTP time synchronization.
     configTime(
         0,
         0,
@@ -78,7 +78,7 @@ void MQTTManager::update() {
         return;
     }
 
-    // Process incoming and outgoing MQTT packets.
+    // Process incoming MQTT messages.
     mqttClient.loop();
 }
 
@@ -124,12 +124,12 @@ bool MQTTManager::connect() {
         return false;
     }
 
-    // TLS certificate validation requires valid system time.
+    // Certificate validation requires valid system time.
     if (!synchronizeTime()) {
         return false;
     }
 
-    // Configure CA certificate verification.
+    // Configure EMQX CA certificate verification.
     secureClient.setTrustAnchors(&emqxTrustAnchor);
 
     Logger::info("Connecting to EMQX Cloud");
@@ -162,10 +162,22 @@ bool MQTTManager::connect() {
 
     Logger::info("Connected to EMQX Cloud");
 
-    // Publish retained online status.
+    // Publish retained online availability.
     mqttClient.publish(
         AppConfig::MQTT_TOPIC_AVAILABILITY,
         "online",
+        true
+    );
+
+    /*
+     * Clear any old retained motor command.
+     *
+     * This prevents an old retained ON command from being
+     * delivered when the ESP8266 subscribes again.
+     */
+    mqttClient.publish(
+        AppConfig::MQTT_TOPIC_MOTOR_COMMAND,
+        "",
         true
     );
 
@@ -211,10 +223,6 @@ void MQTTManager::handleMessage(
     unsigned int length
 ) {
 
-    Logger::info("MQTT message received");
-
-    Logger::info(topic);
-
     if (messageHandler != nullptr) {
 
         messageHandler(
@@ -231,6 +239,57 @@ void MQTTManager::setMessageCallback(
 ) {
 
     messageHandler = callback;
+}
+
+
+bool MQTTManager::publishMotorState(
+    bool isRunning,
+    unsigned long remainingRuntimeMs
+) {
+
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    JsonDocument document;
+
+    document["state"] = isRunning ? "ON" : "OFF";
+
+    // Round up to the next whole second.
+    document["remaining_runtime_seconds"] =
+        (remainingRuntimeMs + 999UL) / 1000UL;
+
+    char payload[128];
+
+    const size_t payloadLength = serializeJson(
+        document,
+        payload,
+        sizeof(payload)
+    );
+
+    if (payloadLength == 0 || payloadLength >= sizeof(payload)) {
+
+        Logger::error("Failed to serialize motor state");
+
+        return false;
+    }
+
+    const bool published = mqttClient.publish(
+        AppConfig::MQTT_TOPIC_MOTOR_STATE,
+        payload,
+        true
+    );
+
+    if (published) {
+
+        Logger::info("Motor state published");
+
+    } else {
+
+        Logger::warning("Motor state publishing failed");
+    }
+
+    return published;
 }
 
 

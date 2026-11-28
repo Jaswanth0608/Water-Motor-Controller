@@ -1,5 +1,6 @@
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <string.h>
 
 #include "config.h"
@@ -10,41 +11,177 @@
 #include "mqtt/MQTTManager.h"
 
 
-// Application components
+// Application components.
 WiFiManager wifiManager;
 MotorController motorController;
 MQTTManager mqttManager;
 
 
-// Receives messages forwarded by MQTTManager.
+// Track the last reported motor state.
+bool lastMotorState = false;
+
+// Track MQTT connection transitions.
+bool lastMqttConnected = false;
+
+
+// Publish the current motor state.
+void publishCurrentMotorState() {
+
+    mqttManager.publishMotorState(
+        motorController.isRunning(),
+        motorController.getRemainingRuntime()
+    );
+}
+
+
+// Handle incoming MQTT messages.
 void onMqttMessage(
     char* topic,
     byte* payload,
     unsigned int length
 ) {
 
-    char message[513];
+    // Accept only the motor command topic.
+    if (
+        strcmp(
+            topic,
+            AppConfig::MQTT_TOPIC_MOTOR_COMMAND
+        ) != 0
+    ) {
 
-    // Prevent buffer overflow.
-    if (length >= sizeof(message)) {
-
-        Logger::warning("MQTT message too large");
+        Logger::warning("Unknown MQTT topic");
 
         return;
     }
 
-    memcpy(message, payload, length);
+    // Protect against oversized messages.
+    if (length == 0 || length > 512) {
 
-    message[length] = '\0';
+        Logger::warning("Invalid MQTT payload size");
 
-    Logger::info("Application received MQTT message");
+        return;
+    }
 
-    Logger::info(topic);
+    // Parse JSON.
+    JsonDocument document;
 
-    Logger::info(message);
+    DeserializationError error = deserializeJson(
+        document,
+        payload,
+        length
+    );
 
-    // Motor command processing will be implemented
-    // in the next step.
+    if (error) {
+
+        Logger::error("Invalid MQTT JSON payload");
+
+        return;
+    }
+
+    // Validate action.
+    JsonVariantConst actionValue = document["action"];
+
+    if (!actionValue.is<const char*>()) {
+
+        Logger::warning("Missing or invalid action");
+
+        return;
+    }
+
+    const char* action = actionValue.as<const char*>();
+
+    bool commandAccepted = false;
+
+
+    // Handle ON command.
+    if (strcmp(action, "ON") == 0) {
+
+        JsonVariantConst durationValue =
+            document["duration_seconds"];
+
+        // Timed ON command.
+        if (!durationValue.isNull()) {
+
+            // Duration must be a positive integer.
+            if (!durationValue.is<unsigned long>()) {
+
+                Logger::warning("Invalid motor duration");
+
+                return;
+            }
+
+            const unsigned long durationSeconds =
+                durationValue.as<unsigned long>();
+
+            const unsigned long maxDurationSeconds =
+                AppConfig::MOTOR_MAX_RUNTIME_MS / 1000UL;
+
+            if (
+                durationSeconds == 0 ||
+                durationSeconds > maxDurationSeconds
+            ) {
+
+                Logger::warning(
+                    "Requested motor duration is outside allowed limits"
+                );
+
+                return;
+            }
+
+            const unsigned long durationMs =
+                durationSeconds * 1000UL;
+
+            commandAccepted = motorController.turnOnFor(
+                durationMs
+            );
+
+        } else {
+
+            // ON command using the configured maximum runtime.
+            commandAccepted = motorController.turnOn();
+        }
+    }
+
+    // Handle OFF command.
+    else if (strcmp(action, "OFF") == 0) {
+
+        // Do not accept duration_seconds with OFF.
+        if (!document["duration_seconds"].isNull()) {
+
+            Logger::warning(
+                "Duration is not supported for OFF command"
+            );
+
+            return;
+        }
+
+        motorController.turnOff();
+
+        commandAccepted = true;
+    }
+
+    // Reject unsupported actions.
+    else {
+
+        Logger::warning("Unsupported motor action");
+
+        return;
+    }
+
+
+    if (commandAccepted) {
+
+        Logger::info("Motor command accepted");
+
+    } else {
+
+        Logger::warning("Motor command rejected");
+    }
+
+    // Publish the actual state, even if a command was rejected.
+    publishCurrentMotorState();
+
+    lastMotorState = motorController.isRunning();
 }
 
 
@@ -73,18 +210,52 @@ void setup() {
     mqttManager.setMessageCallback(onMqttMessage);
 
 
-    // Initialize MQTT.
+    // Initialize MQTT manager.
     mqttManager.begin();
 }
 
 
 void loop() {
 
+    // Maintain Wi-Fi connection.
     wifiManager.update();
 
+
+    // Maintain MQTT connection and process messages.
     mqttManager.update();
 
+
+    // Handle motor runtime and automatic shutdown.
     motorController.update();
+
+
+    const bool mqttConnected = mqttManager.isConnected();
+
+    const bool currentMotorState = motorController.isRunning();
+
+
+    // Publish current state after MQTT reconnects.
+    if (mqttConnected && !lastMqttConnected) {
+
+        publishCurrentMotorState();
+
+        lastMotorState = currentMotorState;
+    }
+
+
+    // Detect automatic motor state changes.
+    if (
+        mqttConnected &&
+        currentMotorState != lastMotorState
+    ) {
+
+        publishCurrentMotorState();
+
+        lastMotorState = currentMotorState;
+    }
+
+
+    lastMqttConnected = mqttConnected;
 
     yield();
 }

@@ -20,6 +20,11 @@ public:
 
     void setMessageCallback(MessageHandler callback);
 
+    bool publishMotorState(
+        bool isRunning,
+        unsigned long remainingRuntimeMs
+    );
+
 private:
     BearSSL::WiFiClientSecure secureClient;
     PubSubClient mqttClient;
