@@ -44,6 +44,14 @@ bool lastMotorState = false;
 // Track MQTT connection transitions.
 bool lastMqttConnected = false;
 
+// Pending OTA request.
+// Retained for the next stage when firmware installation is implemented.
+OTAUpdater::CommandResult pendingOTARequest = {};
+
+bool otaRequestPending = false;
+
+bool otaRequestScheduled = false;
+
 
 // Publish the current motor state.
 void publishCurrentMotorState() {
@@ -215,30 +223,55 @@ void handleOTACommand(
 
     Logger::info("Received OTA command");
 
+    // Allow only one OTA request at a time.
+    if (otaRequestPending || otaRequestScheduled) {
+
+        Logger::warning("Another OTA request is already pending");
+
+        mqttManager.publishFirmwareStatus(
+            "BUSY",
+            nullptr,
+            "Another OTA request is already pending"
+        );
+
+        return;
+    }
+
     const OTAUpdater::CommandResult result =
         otaUpdater.validateCommand(payload, length);
 
-    Logger::info(result.message);
+    if (!result.accepted) {
 
-    // Publish validation result.
-    mqttManager.publishFirmwareStatus(
-        result.status,
-        result.targetVersion,
-        result.message
-    );
+        Logger::warning(result.message);
 
-    if (result.accepted) {
-
-        Logger::info(
-            "OTA command validated; installation is not implemented yet"
+        mqttManager.publishFirmwareStatus(
+            result.status,
+            result.targetVersion,
+            result.message
         );
 
-    } else {
-
         Logger::warning("OTA command rejected");
-    }
-}
 
+        return;
+    }
+
+    // Store the validated OTA request for execution from loop().
+    pendingOTARequest = result;
+
+    // Enable the motor safety lock immediately.
+    motorController.setOTALock(true);
+
+    // Schedule OTA processing.
+    otaRequestPending = true;
+
+    Logger::info("OTA request accepted and scheduled");
+
+    mqttManager.publishFirmwareStatus(
+        "SCHEDULED",
+        pendingOTARequest.targetVersion,
+        "OTA request accepted; waiting for OTA execution"
+    );
+}
 
 // Route incoming MQTT messages by topic.
 void onMqttMessage(
@@ -340,6 +373,57 @@ bool initializeDeviceConfiguration() {
     return true;
 }
 
+// Process a previously validated OTA request.
+
+void processPendingOTARequest() {
+
+    if (!otaRequestPending) {
+        return;
+    }
+
+    otaRequestPending = false;
+    otaRequestScheduled = true;
+
+    Logger::info("Starting OTA release verification");
+
+    char errorMessage[128] = {};
+
+    const bool verified = otaUpdater.verifyReleaseAssets(
+        pendingOTARequest.firmwareUrl,
+        pendingOTARequest.checksumUrl,
+        errorMessage,
+        sizeof(errorMessage)
+    );
+
+    if (verified) {
+
+        Logger::info(errorMessage);
+
+        mqttManager.publishFirmwareStatus(
+            "VERIFIED",
+            pendingOTARequest.targetVersion,
+            errorMessage
+        );
+
+    } else {
+
+        Logger::error(errorMessage);
+
+        mqttManager.publishFirmwareStatus(
+            "FAILED",
+            pendingOTARequest.targetVersion,
+            errorMessage
+        );
+    }
+
+    otaRequestScheduled = false;
+
+    // This stage verifies assets only; no firmware is installed.
+    motorController.setOTALock(false);
+
+    Logger::info("OTA release verification completed");
+}
+
 void setup() {
 
     Logger::begin(AppConfig::SERIAL_BAUD_RATE);
@@ -419,19 +503,18 @@ void loop() {
     // Maintain Wi-Fi connection.
     wifiManager.update();
 
-
     // Maintain MQTT connection and process messages.
     mqttManager.update();
 
+    // Process scheduled OTA requests.
+    processPendingOTARequest();
 
     // Handle motor runtime and automatic shutdown.
     motorController.update();
 
-
     const bool mqttConnected = mqttManager.isConnected();
 
     const bool currentMotorState = motorController.isRunning();
-
 
     // Publish current states after MQTT reconnects.
     if (mqttConnected && !lastMqttConnected) {
@@ -442,7 +525,6 @@ void loop() {
 
         lastMotorState = currentMotorState;
     }
-
 
     // Detect automatic motor state changes.
     if (
@@ -456,7 +538,6 @@ void loop() {
 
         lastMotorState = currentMotorState;
     }
-
 
     lastMqttConnected = mqttConnected;
 

@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <Arduino.h>
@@ -20,9 +21,14 @@ public:
 
     unsigned long getRemainingRuntime() const;
 
+    // Prevent motor operation while OTA is in progress.
+    void setOTALock(bool locked);
+
 private:
 
     bool _isRunning = false;
+
+    bool _otaLocked = false;
 
     unsigned long _motorStartTime = 0;
 

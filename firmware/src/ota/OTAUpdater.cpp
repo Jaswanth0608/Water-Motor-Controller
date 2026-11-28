@@ -1,4 +1,11 @@
+#include <ESP8266WiFi.h>
+#include <ESP8266HTTPClient.h>
+#include <WiFiClientSecureBearSSL.h>
+#include "../utils/Logger.h"
+#include <time.h>
+#include <strings.h>
 
+#include "../../include/certs/emqx_ca.h"
 #include "OTAUpdater.h"
 
 #include <ArduinoJson.h>
@@ -12,6 +19,76 @@
 namespace {
 
     constexpr unsigned int MAX_OTA_PAYLOAD_SIZE = 512;
+    BearSSL::X509List otaTrustAnchor(EMQX_CA_CERT);
+
+    constexpr size_t MAX_CHECKSUM_RESPONSE_SIZE = 256;
+    constexpr size_t OTA_DOWNLOAD_BUFFER_SIZE = 512;
+    constexpr unsigned long OTA_DOWNLOAD_TIMEOUT_MS = 15000;
+
+
+    void setOTAError(
+        char* destination,
+        size_t destinationSize,
+        const char* message
+    ) {
+
+        if (destination == nullptr || destinationSize == 0) {
+            return;
+        }
+
+        strlcpy(destination, message, destinationSize);
+    }
+
+
+    bool parseSHA256Checksum(
+        const String& response,
+        char checksum[65]
+    ) {
+
+        if (response.length() < 64) {
+            return false;
+        }
+
+        for (size_t i = 0; i < 64; ++i) {
+
+            const char c = response[i];
+
+            const bool isHex =
+                (c >= '0' && c <= '9') ||
+                (c >= 'a' && c <= 'f') ||
+                (c >= 'A' && c <= 'F');
+
+            if (!isHex) {
+                return false;
+            }
+
+            checksum[i] = c;
+        }
+
+        checksum[64] = '\0';
+
+        return true;
+    }
+
+
+    void convertHashToHex(
+        const unsigned char* hash,
+        char output[65]
+    ) {
+
+        static const char HEX_DIGITS[] = "0123456789abcdef";
+
+        for (size_t i = 0; i < 32; ++i) {
+
+            output[i * 2] =
+                HEX_DIGITS[(hash[i] >> 4) & 0x0F];
+
+            output[i * 2 + 1] =
+                HEX_DIGITS[hash[i] & 0x0F];
+        }
+
+        output[64] = '\0';
+    }
 
     // Parse MAJOR.MINOR.PATCH into three unsigned integers.
     bool parseVersion(
@@ -312,6 +389,18 @@ OTAUpdater::CommandResult OTAUpdater::validateCommand(
     // All metadata checks passed.
     result.accepted = true;
 
+        strlcpy(
+        result.firmwareUrl,
+        firmwareUrl,
+        sizeof(result.firmwareUrl)
+    );
+
+    strlcpy(
+        result.checksumUrl,
+        checksumUrl,
+        sizeof(result.checksumUrl)
+    );
+
     strncpy(
         result.status,
         "VALIDATED",
@@ -345,4 +434,345 @@ bool OTAUpdater::isValidReleaseUrl(const char* url) const {
         url + baseLength,
         "/firmware.bin"
     ) != nullptr;
+}
+
+bool OTAUpdater::verifyReleaseAssets(
+    const char* firmwareUrl,
+    const char* checksumUrl,
+    char* errorMessage,
+    size_t errorMessageSize
+) const {
+
+    setOTAError(
+        errorMessage,
+        errorMessageSize,
+        "OTA verification failed"
+    );
+
+    if (
+        firmwareUrl == nullptr ||
+        checksumUrl == nullptr ||
+        errorMessage == nullptr ||
+        errorMessageSize == 0
+    ) {
+        return false;
+    }
+
+    if (
+        !isValidReleaseUrl(firmwareUrl) ||
+        !isValidReleaseUrl(checksumUrl)
+    ) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Unapproved OTA release URL"
+        );
+
+        return false;
+    }
+
+
+    // Check that the system clock is synchronized.
+    if (time(nullptr) < 1700000000) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "System time is not synchronized"
+        );
+
+        return false;
+    }
+
+
+    BearSSL::WiFiClientSecure secureClient;
+
+    secureClient.setTrustAnchors(&otaTrustAnchor);
+
+
+    // -------------------------------------------------
+    // 1. Download and parse the SHA-256 checksum.
+    // -------------------------------------------------
+
+    Logger::info("Downloading firmware checksum");
+
+    HTTPClient checksumHttp;
+
+    checksumHttp.setFollowRedirects(
+        HTTPC_STRICT_FOLLOW_REDIRECTS
+    );
+
+    checksumHttp.setRedirectLimit(5);
+
+    checksumHttp.setTimeout(OTA_DOWNLOAD_TIMEOUT_MS);
+
+    if (!checksumHttp.begin(secureClient, checksumUrl)) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Failed to initialize checksum HTTPS request"
+        );
+
+        return false;
+    }
+
+    const int checksumStatus = checksumHttp.GET();
+
+    if (checksumStatus != HTTP_CODE_OK) {
+
+        checksumHttp.end();
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Checksum download failed"
+        );
+
+        return false;
+    }
+
+    const int checksumLength = checksumHttp.getSize();
+
+    if (
+        checksumLength <= 0 ||
+        static_cast<size_t>(checksumLength) >
+            MAX_CHECKSUM_RESPONSE_SIZE
+    ) {
+
+        checksumHttp.end();
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Invalid checksum response size"
+        );
+
+        return false;
+    }
+
+    String checksumResponse = checksumHttp.getString();
+
+    checksumHttp.end();
+
+    char expectedChecksum[65];
+
+    if (
+        !parseSHA256Checksum(
+            checksumResponse,
+            expectedChecksum
+        )
+    ) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Invalid SHA-256 checksum format"
+        );
+
+        return false;
+    }
+
+    Logger::info("Firmware checksum downloaded");
+
+
+    // -------------------------------------------------
+    // 2. Download firmware and calculate SHA-256.
+    // -------------------------------------------------
+
+    Logger::info("Starting firmware download");
+
+    HTTPClient firmwareHttp;
+
+    firmwareHttp.setFollowRedirects(
+        HTTPC_STRICT_FOLLOW_REDIRECTS
+    );
+
+    firmwareHttp.setRedirectLimit(5);
+
+    firmwareHttp.setTimeout(OTA_DOWNLOAD_TIMEOUT_MS);
+
+    if (!firmwareHttp.begin(secureClient, firmwareUrl)) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Failed to initialize firmware HTTPS request"
+        );
+
+        return false;
+    }
+
+    const int firmwareStatus = firmwareHttp.GET();
+
+    if (firmwareStatus != HTTP_CODE_OK) {
+
+        firmwareHttp.end();
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Firmware download failed"
+        );
+
+        return false;
+    }
+
+    const int firmwareSize = firmwareHttp.getSize();
+
+    if (
+        firmwareSize <= 0 ||
+        static_cast<uint32_t>(firmwareSize) >
+            ESP.getFreeSketchSpace()
+    ) {
+
+        firmwareHttp.end();
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Invalid firmware size"
+        );
+
+        return false;
+    }
+
+    Logger::info("Firmware download started");
+
+    BearSSL::HashSHA256 downloadHash;
+
+    downloadHash.begin();
+
+    WiFiClient* stream = firmwareHttp.getStreamPtr();
+
+    uint8_t buffer[OTA_DOWNLOAD_BUFFER_SIZE];
+
+    uint32_t downloadedBytes = 0;
+
+    unsigned long lastDataTime = millis();
+
+    while (
+        downloadedBytes < static_cast<uint32_t>(firmwareSize)
+    ) {
+
+        const size_t availableBytes = stream->available();
+
+        if (availableBytes > 0) {
+
+            const size_t remainingBytes =
+                static_cast<uint32_t>(firmwareSize) -
+                downloadedBytes;
+
+            const size_t bytesToRead = min(
+                availableBytes,
+                min(
+                    sizeof(buffer),
+                    remainingBytes
+                )
+            );
+
+            const size_t bytesRead = stream->readBytes(
+                buffer,
+                bytesToRead
+            );
+
+            if (bytesRead == 0) {
+                break;
+            }
+
+            downloadHash.add(
+                buffer,
+                static_cast<uint32_t>(bytesRead)
+            );
+
+            downloadedBytes += bytesRead;
+
+            lastDataTime = millis();
+
+            yield();
+
+        } else {
+
+            if (
+                !firmwareHttp.connected() &&
+                !stream->available()
+            ) {
+                break;
+            }
+
+            if (
+                millis() - lastDataTime >
+                OTA_DOWNLOAD_TIMEOUT_MS
+            ) {
+                break;
+            }
+
+            delay(1);
+            yield();
+        }
+    }
+
+    firmwareHttp.end();
+
+    if (
+        downloadedBytes !=
+        static_cast<uint32_t>(firmwareSize)
+    ) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Firmware download incomplete"
+        );
+
+        return false;
+    }
+
+
+    // -------------------------------------------------
+    // 3. Compare calculated and published SHA-256.
+    // -------------------------------------------------
+
+    downloadHash.end();
+
+    const unsigned char* calculatedHash =
+        static_cast<const unsigned char*>(
+            downloadHash.hash()
+        );
+
+    char calculatedChecksum[65];
+
+    convertHashToHex(
+        calculatedHash,
+        calculatedChecksum
+    );
+
+    if (
+        strcasecmp(
+            calculatedChecksum,
+            expectedChecksum
+        ) != 0
+    ) {
+
+        setOTAError(
+            errorMessage,
+            errorMessageSize,
+            "Firmware SHA-256 checksum mismatch"
+        );
+
+        Logger::error("Firmware checksum verification failed");
+
+        return false;
+    }
+
+    Logger::info("Firmware SHA-256 checksum verified");
+
+    setOTAError(
+        errorMessage,
+        errorMessageSize,
+        "Firmware download and checksum verification successful"
+    );
+
+    return true;
 }

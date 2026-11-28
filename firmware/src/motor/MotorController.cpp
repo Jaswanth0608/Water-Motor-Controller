@@ -32,6 +32,13 @@ void MotorController::begin() {
 
 bool MotorController::turnOn() {
 
+    if (_otaLocked) {
+
+        Logger::warning("Motor operation blocked during OTA");
+
+        return false;
+    }
+
     if (_isRunning) {
 
         Logger::warning("Motor is already running");
@@ -79,6 +86,13 @@ void MotorController::turnOff() {
 
 
 bool MotorController::turnOnFor(unsigned long durationMs) {
+
+    if (_otaLocked) {
+
+        Logger::warning("Motor operation blocked during OTA");
+
+        return false;
+    }
 
     if (durationMs == 0) {
 
@@ -173,5 +187,23 @@ void MotorController::setRelay(bool enabled) {
     digitalWrite(
         AppConfig::MOTOR_RELAY_PIN,
         relayState ? HIGH : LOW
+    );
+}
+
+void MotorController::setOTALock(bool locked) {
+
+    _otaLocked = locked;
+
+    if (_otaLocked) {
+
+        Logger::warning("OTA lock enabled; turning motor OFF");
+
+        turnOff();
+    }
+
+    Logger::info(
+        _otaLocked
+            ? "Motor OTA lock enabled"
+            : "Motor OTA lock disabled"
     );
 }
