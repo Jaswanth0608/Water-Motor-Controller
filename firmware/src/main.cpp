@@ -34,6 +34,20 @@ void publishCurrentMotorState() {
 }
 
 
+// Publish the current device state.
+void publishCurrentDeviceState() {
+
+    String localIp = wifiManager.getLocalIP().toString();
+
+    mqttManager.publishDeviceState(
+        wifiManager.isConnected(),
+        mqttManager.isConnected(),
+        localIp.c_str(),
+        motorController.isRunning()
+    );
+}
+
+
 // Handle incoming MQTT messages.
 void onMqttMessage(
     char* topic,
@@ -102,7 +116,6 @@ void onMqttMessage(
         // Timed ON command.
         if (!durationValue.isNull()) {
 
-            // Duration must be a positive integer.
             if (!durationValue.is<unsigned long>()) {
 
                 Logger::warning("Invalid motor duration");
@@ -145,7 +158,6 @@ void onMqttMessage(
     // Handle OFF command.
     else if (strcmp(action, "OFF") == 0) {
 
-        // Do not accept duration_seconds with OFF.
         if (!document["duration_seconds"].isNull()) {
 
             Logger::warning(
@@ -178,8 +190,11 @@ void onMqttMessage(
         Logger::warning("Motor command rejected");
     }
 
-    // Publish the actual state, even if a command was rejected.
+
+    // Publish actual motor and device states.
     publishCurrentMotorState();
+
+    publishCurrentDeviceState();
 
     lastMotorState = motorController.isRunning();
 }
@@ -234,10 +249,12 @@ void loop() {
     const bool currentMotorState = motorController.isRunning();
 
 
-    // Publish current state after MQTT reconnects.
+    // Publish current states after MQTT reconnects.
     if (mqttConnected && !lastMqttConnected) {
 
         publishCurrentMotorState();
+
+        publishCurrentDeviceState();
 
         lastMotorState = currentMotorState;
     }
@@ -250,6 +267,8 @@ void loop() {
     ) {
 
         publishCurrentMotorState();
+
+        publishCurrentDeviceState();
 
         lastMotorState = currentMotorState;
     }

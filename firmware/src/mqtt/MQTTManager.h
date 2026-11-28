@@ -25,6 +25,13 @@ public:
         unsigned long remainingRuntimeMs
     );
 
+    bool publishDeviceState(
+        bool wifiConnected,
+        bool mqttConnected,
+        const char* localIp,
+        bool motorRunning
+    );
+
 private:
     BearSSL::WiFiClientSecure secureClient;
     PubSubClient mqttClient;

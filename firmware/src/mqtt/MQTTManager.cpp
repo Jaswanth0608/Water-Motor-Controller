@@ -293,6 +293,67 @@ bool MQTTManager::publishMotorState(
 }
 
 
+bool MQTTManager::publishDeviceState(
+    bool wifiConnected,
+    bool mqttConnected,
+    const char* localIp,
+    bool motorRunning
+) {
+
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    JsonDocument document;
+
+    document["device_id"] = DEVICE_ID;
+    document["device_name"] = DEVICE_NAME;
+    document["firmware_version"] = FIRMWARE_VERSION;
+
+    document["wifi_connected"] = wifiConnected;
+    document["mqtt_connected"] = mqttConnected;
+
+    document["local_ip"] = localIp;
+
+    document["motor_state"] =
+        motorRunning ? "ON" : "OFF";
+
+    char payload[256];
+
+    const size_t payloadLength = serializeJson(
+        document,
+        payload,
+        sizeof(payload)
+    );
+
+    if (
+        payloadLength == 0 ||
+        payloadLength >= sizeof(payload)
+    ) {
+
+        Logger::error("Failed to serialize device state");
+
+        return false;
+    }
+
+    const bool published = mqttClient.publish(
+        AppConfig::MQTT_TOPIC_DEVICE_STATE,
+        payload,
+        true
+    );
+
+    if (published) {
+
+        Logger::info("Device state published");
+
+    } else {
+
+        Logger::warning("Device state publishing failed");
+    }
+
+    return published;
+}
+
 bool MQTTManager::isConnected() {
 
     return mqttClient.connected();
