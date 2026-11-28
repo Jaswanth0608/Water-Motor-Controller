@@ -1,0 +1,47 @@
+
+#pragma once
+
+#include <Arduino.h>
+#include <PubSubClient.h>
+#include <WiFiClientSecureBearSSL.h>
+
+class MQTTManager {
+public:
+    using MessageHandler = void (*)(
+        char* topic,
+        byte* payload,
+        unsigned int length
+    );
+
+    void begin();
+    void update();
+
+    bool isConnected();
+
+    void setMessageCallback(MessageHandler callback);
+
+private:
+    BearSSL::WiFiClientSecure secureClient;
+    PubSubClient mqttClient;
+
+    MessageHandler messageHandler = nullptr;
+
+    unsigned long lastReconnectAttempt = 0;
+
+    bool timeSynchronized = false;
+
+    bool synchronizeTime();
+    bool connect();
+
+    void handleMessage(
+        char* topic,
+        byte* payload,
+        unsigned int length
+    );
+
+    static void messageCallback(
+        char* topic,
+        byte* payload,
+        unsigned int length
+    );
+};
