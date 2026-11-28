@@ -10,6 +10,8 @@
 #include "motor/MotorController.h"
 #include "mqtt/MQTTManager.h"
 #include "ota/OTAUpdater.h"
+#include "config/DeviceConfig.h"
+#include "../include/secrets.h"
 
 
 // Application components.
@@ -17,6 +19,7 @@ WiFiManager wifiManager;
 MotorController motorController;
 MQTTManager mqttManager;
 OTAUpdater otaUpdater;
+DeviceConfig deviceConfig;
 
 
 // Track the last reported motor state.
@@ -255,6 +258,71 @@ void onMqttMessage(
     Logger::warning("Unknown MQTT topic");
 }
 
+bool initializeDeviceConfiguration() {
+
+    if (!deviceConfig.begin()) {
+
+        Logger::error("Device configuration initialization failed");
+
+        return false;
+    }
+
+    if (deviceConfig.hasValidConfig()) {
+
+        Logger::info("Using saved device configuration");
+
+        return true;
+    }
+
+    Logger::warning(
+        "No saved configuration found; migrating existing credentials"
+    );
+
+    DeviceSettings initialSettings = {};
+
+    strlcpy(
+        initialSettings.wifiSSID,
+        WIFI_SSID,
+        sizeof(initialSettings.wifiSSID)
+    );
+
+    strlcpy(
+        initialSettings.wifiPassword,
+        WIFI_PASSWORD,
+        sizeof(initialSettings.wifiPassword)
+    );
+
+    strlcpy(
+        initialSettings.mqttBrokerHost,
+        MQTT_BROKER_HOST,
+        sizeof(initialSettings.mqttBrokerHost)
+    );
+
+    initialSettings.mqttBrokerPort = MQTT_BROKER_PORT;
+
+    strlcpy(
+        initialSettings.mqttUsername,
+        MQTT_USERNAME,
+        sizeof(initialSettings.mqttUsername)
+    );
+
+    strlcpy(
+        initialSettings.mqttPassword,
+        MQTT_PASSWORD,
+        sizeof(initialSettings.mqttPassword)
+    );
+
+    if (!deviceConfig.save(initialSettings)) {
+
+        Logger::error("Failed to migrate device configuration");
+
+        return false;
+    }
+
+    Logger::info("Existing credentials migrated to LittleFS");
+
+    return true;
+}
 
 void setup() {
 
@@ -283,16 +351,42 @@ void setup() {
     motorController.begin();
 
 
-    // Initialize Wi-Fi.
-    wifiManager.begin();
+    // Initialize device configuration.
+    if (!initializeDeviceConfiguration()) {
+
+        Logger::error(
+            "Device configuration unavailable; WiFi will not start"
+        );
+
+        return;
+    }
+
+
+    // Initialize Wi-Fi using saved runtime credentials.
+    const DeviceSettings& settings = deviceConfig.getSettings();
+
+    if (!wifiManager.begin(
+        settings.wifiSSID,
+        settings.wifiPassword
+    )) {
+
+        Logger::error("WiFi initialization failed");
+
+        return;
+    }
 
 
     // Register application MQTT callback.
     mqttManager.setMessageCallback(onMqttMessage);
 
 
-    // Initialize MQTT manager.
-    mqttManager.begin();
+    // Initialize MQTT using saved runtime configuration.
+    if (!mqttManager.begin(settings)) {
+
+        Logger::error("MQTT initialization failed");
+
+        return;
+    }
 }
 
 

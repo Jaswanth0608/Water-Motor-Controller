@@ -85,6 +85,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+
+          FIRMWARE_VERSION=$(sed -n \
+            's/^#define FIRMWARE_VERSION "\([^"]*\)"/\1/p' \
+            include/version.h)
+
+          echo "Release tag: $TAG_VERSION"
+          echo "Firmware version: $FIRMWARE_VERSION"
+
+          if [ "$TAG_VERSION" != "$FIRMWARE_VERSION" ]; then
+            echo "ERROR: Release tag and firmware version do not match."
+            exit 1
+          fi
+
       - name: Download firmware artifact
         uses: actions/download-artifact@v4
         with:

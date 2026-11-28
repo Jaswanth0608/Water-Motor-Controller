@@ -4,12 +4,15 @@
 #include <ESP8266WiFi.h>
 #include <ArduinoJson.h>
 #include <time.h>
+#include <string.h>
 
 #include "../../include/config.h"
-#include "../../include/secrets.h"
+#include "../../include/version.h"
 #include "../../include/certs/emqx_ca.h"
 
+#include "../config/DeviceConfig.h"
 #include "../utils/Logger.h"
+
 
 namespace {
 
@@ -25,15 +28,55 @@ namespace {
 }
 
 
-void MQTTManager::begin() {
+bool MQTTManager::begin(const DeviceSettings& settings) {
+
+    Logger::info("Initializing MQTT manager...");
+
+    // Validate MQTT configuration.
+    if (
+        settings.mqttBrokerHost[0] == '\0' ||
+        settings.mqttBrokerPort == 0 ||
+        settings.mqttUsername[0] == '\0' ||
+        strlen(settings.mqttBrokerHost) >= sizeof(brokerHost) ||
+        strlen(settings.mqttUsername) >= sizeof(mqttUsername) ||
+        strlen(settings.mqttPassword) >= sizeof(mqttPassword)
+    ) {
+
+        Logger::error("Invalid MQTT configuration");
+
+        return false;
+    }
+
+    // Copy configuration into MQTT manager.
+    strlcpy(
+        brokerHost,
+        settings.mqttBrokerHost,
+        sizeof(brokerHost)
+    );
+
+    strlcpy(
+        mqttUsername,
+        settings.mqttUsername,
+        sizeof(mqttUsername)
+    );
+
+    strlcpy(
+        mqttPassword,
+        settings.mqttPassword,
+        sizeof(mqttPassword)
+    );
+
+    brokerPort = settings.mqttBrokerPort;
+
+    configurationAvailable = true;
 
     mqttInstance = this;
 
     mqttClient.setClient(secureClient);
 
     mqttClient.setServer(
-        MQTT_BROKER_HOST,
-        MQTT_BROKER_PORT
+        brokerHost,
+        brokerPort
     );
 
     mqttClient.setCallback(messageCallback);
@@ -53,10 +96,16 @@ void MQTTManager::begin() {
     );
 
     Logger::info("MQTT manager initialized");
+
+    return true;
 }
 
 
 void MQTTManager::update() {
+
+    if (!configurationAvailable) {
+        return;
+    }
 
     if (WiFi.status() != WL_CONNECTED) {
         return;
@@ -121,7 +170,10 @@ bool MQTTManager::synchronizeTime() {
 
 bool MQTTManager::connect() {
 
-    if (WiFi.status() != WL_CONNECTED) {
+    if (
+        !configurationAvailable ||
+        WiFi.status() != WL_CONNECTED
+    ) {
         return false;
     }
 
@@ -137,8 +189,8 @@ bool MQTTManager::connect() {
 
     const bool connected = mqttClient.connect(
         DEVICE_ID,
-        MQTT_USERNAME,
-        MQTT_PASSWORD,
+        mqttUsername,
+        mqttPassword,
         AppConfig::MQTT_TOPIC_AVAILABILITY,
         1,
         true,

@@ -1,6 +1,10 @@
+
 #pragma once
 
 #include "version.h"
+
+// Public OTA release configuration
+#define OTA_RELEASE_BASE_URL "https://github.com/Jaswanth0608/Water-Motor-Controller/releases/download/"
 
 // Application configuration
 namespace AppConfig {
@@ -13,7 +17,7 @@ namespace AppConfig {
     constexpr unsigned long WIFI_CONNECT_TIMEOUT = 20000;
 
     // Hardware configuration
-    constexpr uint8_t MOTOR_RELAY_PIN = LED_BUILTIN; // Pin for controlling the water motor relay. Actual pin D1.
+    constexpr uint8_t MOTOR_RELAY_PIN = LED_BUILTIN; // Actual relay pin: D1.
 
     // Relay configuration
     constexpr bool RELAY_ACTIVE_LOW = true;
@@ -21,7 +25,7 @@ namespace AppConfig {
     // Motor protection
     constexpr unsigned long MOTOR_MAX_RUNTIME_MS =
         45UL * 60UL * 1000UL;
-    
+
     constexpr unsigned long MQTT_RECONNECT_INTERVAL = 5000;
 
     constexpr char MQTT_TOPIC_MOTOR_COMMAND[] =

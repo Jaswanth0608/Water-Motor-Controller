@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <Arduino.h>
@@ -7,7 +8,10 @@ class WiFiManager {
 
 public:
 
-    void begin();
+    bool begin(
+        const char* ssid,
+        const char* password
+    );
 
     void update();
 
@@ -19,6 +23,10 @@ private:
 
     void connect();
 
+    char _ssid[33] = {};
+    char _password[65] = {};
+
+    bool _credentialsAvailable = false;
     bool _connectionInProgress = false;
     bool _wasConnected = false;
 

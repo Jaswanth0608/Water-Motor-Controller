@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 #include "../../include/version.h"
-#include "../../include/secrets.h"
+#include "../../include/config.h"
 
 namespace {
 

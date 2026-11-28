@@ -1,30 +1,60 @@
+
 #include "WiFiManager.h"
 
-#include "../../include/secrets.h"
+#include <string.h>
+
 #include "../../include/config.h"
 #include "../utils/Logger.h"
 
-void WiFiManager::begin() {
+
+bool WiFiManager::begin(
+    const char* ssid,
+    const char* password
+) {
 
     Logger::info("Initializing WiFi...");
 
+    if (
+        ssid == nullptr ||
+        password == nullptr ||
+        ssid[0] == '\0' ||
+        strlen(ssid) >= sizeof(_ssid) ||
+        strlen(password) >= sizeof(_password)
+    ) {
+
+        Logger::error("Invalid WiFi credentials");
+
+        return false;
+    }
+
+    strlcpy(_ssid, ssid, sizeof(_ssid));
+    strlcpy(_password, password, sizeof(_password));
+
+    _credentialsAvailable = true;
+
     WiFi.mode(WIFI_STA);
 
-    // Avoid unnecessary flash writes
+    // Avoid unnecessary flash writes.
     WiFi.persistent(false);
 
-    // Enable automatic reconnect support
+    // Enable automatic reconnect support.
     WiFi.setAutoReconnect(true);
 
     connect();
+
+    return true;
 }
 
 
 void WiFiManager::connect() {
 
+    if (!_credentialsAvailable) {
+        return;
+    }
+
     Logger::info("Connecting to WiFi...");
 
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    WiFi.begin(_ssid, _password);
 
     _connectionInProgress = true;
 
@@ -35,11 +65,15 @@ void WiFiManager::connect() {
 
 void WiFiManager::update() {
 
+    if (!_credentialsAvailable) {
+        return;
+    }
+
     unsigned long currentTime = millis();
 
     bool connected = isConnected();
 
-    // Handle successful connection
+    // Handle successful connection.
     if (connected) {
 
         if (!_wasConnected) {
@@ -60,7 +94,7 @@ void WiFiManager::update() {
         return;
     }
 
-    // Detect disconnection
+    // Detect disconnection.
     if (_wasConnected) {
 
         _wasConnected = false;
@@ -71,11 +105,13 @@ void WiFiManager::update() {
         _lastConnectionAttempt = currentTime;
     }
 
-    // Handle connection timeout
+    // Handle connection timeout.
     if (_connectionInProgress) {
 
-        if (currentTime - _connectionStartTime >=
-            AppConfig::WIFI_CONNECT_TIMEOUT) {
+        if (
+            currentTime - _connectionStartTime >=
+            AppConfig::WIFI_CONNECT_TIMEOUT
+        ) {
 
             Logger::warning("WiFi connection timeout");
 
@@ -88,9 +124,11 @@ void WiFiManager::update() {
         return;
     }
 
-    // Retry connection periodically
-    if (currentTime - _lastConnectionAttempt >=
-        AppConfig::WIFI_RECONNECT_INTERVAL) {
+    // Retry connection periodically.
+    if (
+        currentTime - _lastConnectionAttempt >=
+        AppConfig::WIFI_RECONNECT_INTERVAL
+    ) {
 
         Logger::info("Retrying WiFi connection...");
 
